@@ -184,7 +184,9 @@ Conclusões:
 - Testado no navegador (site montado contra um Supabase simulado, com a CSP do site), com os 5
   prints reais escolhidos fora de ordem: todos os lançamentos lidos e a soma igual ao total do mês, 5 imagens
   e o manifesto enviados, prévia com todos os lançamentos. Sem erros no console.
-- Falta: rodar a 0019 e a validação 18 no Supabase real e importar uma fatura de verdade.
+- 0019 aplicada no Supabase real em 05/12/2026 e validação 18 aprovada (5 de 5); registro em
+  `docs/homologacao-prints-da-fatura-0019-supabase-real.txt`.
+- Falta: publicar o site e importar uma fatura de verdade pelos prints.
 
 ### Fase 2 — juntar prints sobrepostos
 

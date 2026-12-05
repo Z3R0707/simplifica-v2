@@ -1,0 +1,9 @@
+Simplifica Finanças v2 — homologação da 0019 (fatura do cartão lida de prints do app) no Supabase real (projeto simplifica-v2)
+Data: 2026-12-05 (horário de Brasília), executada pelo Claude no SQL Editor do painel, com a sessão do usuário e com a autorização dele.
+
+1) Antes: etapa 6.1f-data-da-compra (0018), como a guarda da 0019 exige.
+2) Migração: 0019_prints_da_fatura.sql aplicada → "Success. No rows returned" (etapa 6.2a-prints-da-fatura).
+3) Validação: 18_validar_prints_da_fatura_no_supabase.sql → VALIDAÇÃO APROVADA: 5 de 5 verificações OK
+   (bucket aceita PNG/JPEG, tipos antigos mantidos, limite de 10 MB mantido, Itaú com print-fatura e pdf-fatura).
+   Só leitura: nada foi gravado.
+4) Site: falta publicar (main@7d2ba4e ainda não enviado) e importar uma fatura real por prints.
