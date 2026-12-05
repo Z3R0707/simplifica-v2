@@ -12,7 +12,9 @@ import type { FaturaLida } from "../lib/importadores/fatura-comum";
 import { LEITORES_FATURA } from "../lib/importadores/faturas";
 import { reconheceItauExtrato } from "../lib/importadores/itau-extrato-pdf";
 import { lerItauFaturaPrint, reconheceItauPrint } from "../lib/importadores/itau-fatura-print";
-import { lerPrintsNoNavegador } from "../lib/importadores/ocr";
+import { lerMercadoPagoFaturaPrint, reconheceMercadoPagoPrint } from "../lib/importadores/mercadopago-fatura-print";
+import { lerSantanderFaturaPrint, reconheceSantanderPrint } from "../lib/importadores/santander-fatura-print";
+import { lerPrintsNoNavegador, type PrintLido } from "../lib/importadores/ocr";
 import { lerLinhasPdfNoNavegador } from "../lib/importadores/pdf";
 import type { Cartao, LinhaCartao } from "../lib/tipos";
 import { Alerta, Campo, Carregando, Confirmar, TituloPagina, Valor, mensagemDeErro, useCadastros, useCarregar, useEnvio } from "../ui";
@@ -46,6 +48,8 @@ const LEITORES: Record<string, string> = {
   ...Object.fromEntries(LEITORES_FATURA.map((l) => [l.id, `Fatura do cartão ${l.banco} (PDF) — leitor conferido com arquivo real.`])),
   "nubank-fatura-csv": "Fatura do cartão Nubank (CSV) — leitor conferido com arquivo real.",
   "itau-fatura-print": "Fatura do cartão Itaú lida de prints da tela do app — confira a prévia com o app.",
+  "mercadopago-fatura-print": "Fatura do cartão Mercado Pago lida de prints da tela do app — confira a prévia com o app.",
+  "santander-fatura-print": "Fatura do cartão Santander lida de prints da tela do app — confira a prévia com o app.",
 };
 const mesAno = (iso: string) => `${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 
@@ -56,6 +60,13 @@ type Print = { nome: string; bytes: Uint8Array; mime: "image/png" | "image/jpeg"
 type Arquivo = { nome: string; bytes: Uint8Array; tipo: "pdf" | "csv" | "print"; texto: string | null; prints?: Print[] };
 
 const MAX_PRINTS = 30;
+// leitores de prints, na ordem em que são testados (cada um reconhece a tela do seu app)
+type OpcoesPrint = { diaVencimento: number | null; diaFechamento: number | null; hoje: string };
+const LEITORES_PRINT: { banco: string; reconhece: (p: PrintLido[]) => boolean; ler: (p: PrintLido[], o: OpcoesPrint) => FaturaLida }[] = [
+  { banco: "Itaú", reconhece: reconheceItauPrint, ler: lerItauFaturaPrint },
+  { banco: "Mercado Pago", reconhece: reconheceMercadoPagoPrint, ler: lerMercadoPagoFaturaPrint },
+  { banco: "Santander", reconhece: reconheceSantanderPrint, ler: lerSantanderFaturaPrint },
+];
 const TAMANHO_MAXIMO = 10 * 1024 * 1024;
 const mimeDaImagem = (f: File): Print["mime"] | null =>
   f.type === "image/png" || /\.png$/i.test(f.name) ? "image/png" : f.type === "image/jpeg" || /\.jpe?g$/i.test(f.name) ? "image/jpeg" : null;
@@ -166,11 +177,12 @@ export function TelaImportarFatura({ cartaoId }: { cartaoId: string }) {
     try {
       const lidos = await lerPrintsNoNavegador(prints.map((p) => new Blob([p.bytes], { type: p.mime })), OCR_BASE,
         (feitos, total) => setLendo(`Lendo o print ${feitos + 1} de ${total}…`));
-      if (!reconheceItauPrint(lidos)) {
+      const leitor = LEITORES_PRINT.find((l) => l.reconhece(lidos));
+      if (!leitor) {
         soltar();
-        return setErroArquivo("Não reconheci estes prints como a fatura do cartão. Por enquanto são lidos os prints da fatura do app Itaú (a lista de lançamentos, com a faixa de meses no alto).");
+        return setErroArquivo(`Não reconheci estes prints como a fatura do cartão. São lidos os prints da tela de faturas do app: ${LEITORES_PRINT.map((l) => l.banco).join(", ")}.`);
       }
-      const lida = lerItauFaturaPrint(lidos, { diaVencimento: cartao.dia_vencimento ?? null, hoje: hoje() });
+      const lida = leitor.ler(lidos, { diaVencimento: cartao.dia_vencimento ?? null, diaFechamento: cartao.dia_fechamento ?? null, hoje: hoje() });
       // o conjunto de prints é o mesmo em qualquer ordem: o manifesto lista as imagens pelo hash, em ordem
       const ordenados = [...prints].sort((a, b) => a.hash.localeCompare(b.hash));
       const manifesto = { formato: "prints-fatura", leitor: lida.leitor, prints: ordenados.map((p) => ({ hash: p.hash, tipo: p.mime, tamanho: p.bytes.length })) };
@@ -197,7 +209,7 @@ export function TelaImportarFatura({ cartaoId }: { cartaoId: string }) {
       <TituloPagina titulo="Importar fatura" />
       {!previa && !resultado && (
         <section className="secao estreita importar-passo">
-          <Campo rotulo="Fatura do cartão (PDF, CSV do Nubank ou prints do app Itaú)">
+          <Campo rotulo="Fatura do cartão (PDF, CSV do Nubank ou prints do app)">
             {(id) => <input id={id} type="file" multiple disabled={lendo !== null} accept=".pdf,application/pdf,.csv,text/csv,.png,image/png,.jpg,.jpeg,image/jpeg"
               onChange={(e) => { void escolher(e.target.files); e.target.value = ""; }} />}
           </Campo>
@@ -206,9 +218,9 @@ export function TelaImportarFatura({ cartaoId }: { cartaoId: string }) {
             arredondamento ficam como o banco cobrou. Pagamentos da fatura não viram compras. Nada muda antes de você confirmar a prévia.
           </p>
           <p className="campo-ajuda">
-            Fatura aberta do Itaú: tire prints da lista de lançamentos no app, do primeiro ao último, com um pedaço repetido entre um
-            print e o seguinte, e escolha todos de uma vez. A leitura é feita aqui no navegador, e a soma tem que bater com o total do
-            mês mostrado no app.
+            Fatura aberta (Itaú, Mercado Pago ou Santander): tire prints da tela de faturas do app, do topo (com o total) até o último
+            lançamento, de preferência com um pedaço repetido entre um print e o seguinte, e escolha todos de uma vez. A leitura é feita
+            aqui no navegador, e a soma tem que bater com o total mostrado no app.
           </p>
           {lendo && <p className="texto-suave" role="status">{lendo}</p>}
           {erroArquivo && <Alerta>{erroArquivo}</Alerta>}
@@ -261,7 +273,9 @@ function ResumoFatura({ lida, arquivo, cartaoId, avisos, aoCriar, aoMudarVencime
   // o CSV não traz o total da fatura: a soma só segue depois de a pessoa conferir com o app
   const csv = arquivo.tipo === "csv";
   const [conferiu, setConferiu] = useState(false);
-  const bloqueado = lida.erros.length > 0 || lida.itens.length === 0 || (csv && !conferiu);
+  // CSV sem total, ou print com o total ilegível: a pessoa confere com o app antes de seguir
+  const conferirManual = csv || !!lida.conferencia_manual;
+  const bloqueado = lida.erros.length > 0 || lida.itens.length === 0 || (conferirManual && !conferiu);
   const compras = lida.itens.filter((i) => i.valor_centavos > 0).reduce((s, i) => s + i.valor_centavos, 0);
   const creditos = lida.itens.filter((i) => i.valor_centavos < 0).reduce((s, i) => s + i.valor_centavos, 0);
   return (
@@ -299,8 +313,16 @@ function ResumoFatura({ lida, arquivo, cartaoId, avisos, aoCriar, aoMudarVencime
           {csv ? "A leitura do CSV encontrou problemas e, por segurança, nada será importado deste arquivo:"
             : arquivo.tipo === "print" ? "A leitura dos prints não fechou com a fatura mostrada no app e, por segurança, nada será importado:"
               : "A leitura não fechou com a fatura do banco e, por segurança, nada será importado deste arquivo:"}
-          <ul className="lista-erros">{lida.erros.slice(0, 8).map((e) => <li key={`${e.linha}-${e.motivo}`}>{e.linha ? `lançamento ${e.linha}: ` : ""}{e.motivo}</li>)}</ul>
+          <ul className="lista-erros">{lida.erros.slice(0, 8).map((e) => <li key={`${e.linha}-${e.motivo}`}>{e.linha && arquivo.tipo !== "print" ? `lançamento ${e.linha}: ` : ""}{e.motivo}</li>)}</ul>
         </Alerta>
+      )}
+      {!csv && lida.conferencia_manual && lida.erros.length === 0 && (
+        <div className="campo">
+          <p className="campo-ajuda">{lida.conferencia_manual}</p>
+          <label className="opcao-check">
+            <input type="checkbox" checked={conferiu} onChange={(e) => setConferiu(e.target.checked)} /> Conferi: o total bate com a fatura no app
+          </label>
+        </div>
       )}
       {csv && lida.erros.length === 0 && lida.total_lancamentos_centavos !== null && (
         <div className="campo">

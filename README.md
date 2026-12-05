@@ -8,7 +8,7 @@ Gestão financeira pessoal: Supabase (PostgreSQL, Auth, RLS, Edge Functions) + s
 src/                  site (React + TypeScript, montado com esbuild)
   lib/api.ts          cliente do Supabase (login, RPC, tabelas) via fetch
   lib/dinheiro.ts     valores em centavos (leitura e formatação pt-BR)
-  lib/importadores/   leitores de extrato (OFX, CSV, CSV do Nubank, PDF do Itaú) e de fatura em PDF (Nubank, Itaú, Santander, Mercado Pago, Sicredi, Sicoob, Riachuelo), em CSV (Nubank) e em prints do app (Itaú, com OCR no navegador)
+  lib/importadores/   leitores de extrato (OFX, CSV, CSV do Nubank, PDF do Itaú) e de fatura em PDF (Nubank, Itaú, Santander, Mercado Pago, Sicredi, Sicoob, Riachuelo), em CSV (Nubank) e em prints do app (Itaú, Mercado Pago e Santander, com OCR no navegador)
   telas/              entrar, saldos, extrato, importar extrato e fatura, contas a pagar, cartões, contas, categorias, resumo, minha conta
 supabase/migrations/  banco, na ordem 0001 → 0019 (etapas 1 a 6.1c, endurecimento, pagamento sem conta, data da compra e prints da fatura)
 supabase/functions/   Edge Functions excluir-conta e limpar-orfaos

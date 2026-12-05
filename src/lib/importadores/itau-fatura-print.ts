@@ -30,7 +30,7 @@
 import { dataIso } from "./comum.ts";
 import { dataCompraParcela, dataSemAno, subtipoEncargo, type FaturaLida, type ItemFatura } from "./fatura-comum.ts";
 import type { LinhaImagem, PrintLido } from "./ocr.ts";
-import { anoDoMes, diaDeMes, juntarSequencias, mesDoNome, ordenarSequencias, parcelaDoPrint, valorDoPrint } from "./print-comum.ts";
+import { anoDoMes, diaDeMes, juntarSequencias, limparDescricaoPrint, mesDoNome, ordenarSequencias, parcelaDoPrint, valorDoPrint } from "./print-comum.ts";
 
 type Evento =
   | { tipo: "data"; dia: number; mes: number }
@@ -131,28 +131,13 @@ function lancamento(linhas: LinhaImagem[], cartao: string, p: PrintLido, n: numb
       partes.push(c.texto);
     }
   }
-  const descricao = limparDescricao(partes.join(" "));
+  const descricao = limparDescricaoPrint(partes.join(" "));
   if (valores.length !== 1) {
     return valores.length === 0
       ? `não consegui ler o valor de "${descricao || "um lançamento"}" (mande este print de novo, mais nítido)`
       : `li mais de um valor em "${descricao || "um lançamento"}"`;
   }
   return { tipo: "item", descricao: descricao || "(descrição ilegível)", valor: valores[0], parcela, cartao: /virtual/i.test(cartao) ? "virtual" : "fisico", print: n };
-}
-
-/**
- * Tira sobras do OCR (símbolos, letras e dígitos soltos, como "|", ">", "É",
- * "9") e corrige "lof" → "Iof" no começo (o OCR troca o I maiúsculo por l).
- * Ficam as palavras com 2+ letras/dígitos e os conectivos "e", "a", "o".
- */
-function limparDescricao(t: string): string {
-  const alfanum = (w: string) => (w.match(/[A-Za-zÀ-ÿ0-9]/g) ?? []).length;
-  return t
-    .split(/\s+/)
-    .filter((w) => alfanum(w) >= 2 || /^[eao]$/.test(w))
-    .join(" ")
-    .replace(/^lof\b/i, "Iof")
-    .trim();
 }
 
 export function lerItauFaturaPrint(prints: PrintLido[], opcoes: { diaVencimento: number | null; hoje: string }): FaturaLida {

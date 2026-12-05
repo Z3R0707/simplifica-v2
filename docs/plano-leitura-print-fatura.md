@@ -71,7 +71,7 @@ o print original do celular tem resolução maior. Os valores não estão aqui d
 | Valores dos lançamentos | 1 erro (vírgula lida como `;` e dígito trocado) | **todos certos**, exceto 1 linha cortada no rodapé do print |
 | Datas ("12 de novembro", "14/11/2026") | 1 erro ("11" lido como "N") | todas certas |
 | "Parcela n de N" | certas; "O5" no lugar de "05" | certas; ainda "O6" (corrigir no campo) |
-| Total no topo | Itaú sem a vírgula | Itaú e app laranja certos; **Mercado Pago não**: os centavos vêm em sobrescrito ("1.303¹⁹") e se perdem |
+| Total no topo | Itaú sem a vírgula | Itaú e app laranja certos; **Mercado Pago não**: os centavos vêm em sobrescrito ("1.234⁵⁶") e se perdem |
 | Descrições | espaços somem, `l`↔`i`; texto do Itaú embaralha quando "Parcela" está na mesma linha | melhora, mas não fica perfeito; só afeta o nome, não a deduplicação por valor |
 | Tempo | ~1,2 s por print | ~2 s por print |
 
@@ -186,7 +186,29 @@ Conclusões:
   e o manifesto enviados, prévia com todos os lançamentos. Sem erros no console.
 - 0019 aplicada no Supabase real em 05/12/2026 e validação 18 aprovada (5 de 5); registro em
   `docs/homologacao-prints-da-fatura-0019-supabase-real.txt`.
-- Falta: publicar o site e importar uma fatura de verdade pelos prints.
+- Falta: importar uma fatura de verdade pelos prints (site publicado em 05/12/2026).
+
+### Mercado Pago e Santander — andamento (05/12/2026): leitores feitos, não commitados
+
+- `mercadopago-fatura-print.ts`:
+  - lançamento = linha do nome (valor à direita) + linha do tipo ("Compra", "Pagamento"…);
+  - o total do app é o líquido (lançamentos menos pagamentos);
+  - os centavos do total saem pequenos e o OCR não lê. Com os reais batendo, a tela pede para a
+    pessoa marcar que conferiu no app (`conferencia_manual`);
+  - vencimento e fechamento lidos do print ("Fecha em 9/dez · Vence em 14/dez");
+  - data coberta pelo botão amarelo: se sobra o fim do nome do mês, entra o dia 1º com aviso
+    para corrigir depois. Se não sobra nada do mês, não dá para perceber (limite conhecido).
+- `santander-fatura-print.ts`:
+  - lançamento = linha do nome (parcela à direita) + linha da data completa com o valor;
+  - total e final do cartão no bloco do topo;
+  - vencimento pelo cadastro do cartão (fecha dia X, vence dia Y), a partir da compra mais recente.
+- `ordenarSequencias` ganhou `pesoDaCadeia`: prints sem pedaço repetido entre si vão na ordem do
+  topo da tela e depois das datas, e não mais na ordem em que foram escolhidos.
+- Prints reais:
+  - Mercado Pago (3 prints, escolhidos fora de ordem): todos os lançamentos e o pagamento lidos;
+    os reais do total conferem;
+  - Santander (2 prints): a lista não estava inteira, e o leitor recusou dizendo quanto falta.
+    Falta homologar com a lista inteira.
 
 ### Fase 2 — juntar prints sobrepostos
 

@@ -11,7 +11,7 @@
  * verdade caírem bem na emenda, um some — e a conferência do total recusa a
  * leitura (nunca importa a mais).
  */
-export function juntarSequencias<T>(seqs: T[][], chave: (x: T) => string): T[] {
+export function juntarSequencias<T>(seqs: T[][], chave: (x: T) => string, aoEmendar?: (seq: T[], repetidos: number) => void): T[] {
   const junto: T[] = [];
   for (const seq of seqs) {
     const a = junto.map(chave), b = seq.map(chave);
@@ -21,9 +21,31 @@ export function juntarSequencias<T>(seqs: T[][], chave: (x: T) => string): T[] {
       for (let i = 0; i < k && igual; i++) igual = a[a.length - k + i] === b[i];
       if (igual) break;
     }
+    if (junto.length > 0) aoEmendar?.(seq, k);
     junto.push(...seq.slice(k));
   }
   return junto;
+}
+
+/**
+ * Tira sobras do OCR da descrição (símbolos, letras e dígitos soltos, como
+ * "|", ">", "É", "9", pedaços de ícones) e corrige "lof" → "Iof" no começo
+ * (o OCR troca o I maiúsculo por l). Ficam as palavras com 2+ letras/dígitos
+ * e os conectivos "e", "a", "o".
+ */
+export function limparDescricaoPrint(t: string): string {
+  const alfanum = (w: string) => (w.match(/[A-Za-zÀ-ÿ0-9]/g) ?? []).length;
+  return t
+    .split(/\s+/)
+    .filter((w) => alfanum(w) >= 2 || /^[eao]$/.test(w))
+    .join(" ")
+    .replace(/^lof\b/i, "Iof")
+    .trim();
+}
+
+/** Texto a partir de um ponto da tela (x ≥ início), juntando as células. */
+export function textoAPartirDe(celulas: { x: number; texto: string }[], inicio: number, fim = Infinity): string {
+  return celulas.filter((c) => c.x >= inicio && c.x < fim).map((c) => c.texto).join(" ").trim();
 }
 
 /**
@@ -31,10 +53,11 @@ export function juntarSequencias<T>(seqs: T[][], chave: (x: T) => string): T[] {
  * escolhidos: liga cada print ao que continua a lista depois dele (o FIM de um
  * repete o COMEÇO do outro), preferindo as maiores sobreposições. Prints
  * repetidos ou contidos inteiros em outro saem. Prints sem ligação com nenhum
- * (sem pedaço repetido) ficam na ordem em que vieram — se faltar algo, a
- * conferência do total recusa a leitura.
+ * (sem pedaço repetido) ficam na ordem em que vieram, ou na ordem dada por
+ * `pesoDaCadeia` (menor primeiro) — se faltar algo, a conferência do total
+ * recusa a leitura.
  */
-export function ordenarSequencias<T>(seqs: T[][], chave: (x: T) => string): T[][] {
+export function ordenarSequencias<T>(seqs: T[][], chave: (x: T) => string, pesoDaCadeia?: (indices: number[]) => number): T[][] {
   const SEP = "\u0001";
   const chaves = seqs.map((s) => s.map(chave));
   const texto = chaves.map((c) => SEP + c.join(SEP) + SEP);
@@ -63,12 +86,20 @@ export function ordenarSequencias<T>(seqs: T[][], chave: (x: T) => string): T[][
     proximo.set(de, para);
     anterior.set(para, de);
   }
-  const ordem: T[][] = [];
+  // cadeias de prints ligados; sem ligação entre elas, o leitor do banco diz
+  // a ordem (pela data, ou o print do topo da tela primeiro)
+  const cadeias: number[][] = [];
   for (const i of vivos) {
     if (anterior.has(i)) continue;
-    for (let j: number | undefined = i; j !== undefined; j = proximo.get(j)) ordem.push(seqs[j]);
+    const c: number[] = [];
+    for (let j: number | undefined = i; j !== undefined; j = proximo.get(j)) c.push(j);
+    cadeias.push(c);
   }
-  return ordem;
+  if (pesoDaCadeia) {
+    const peso = new Map(cadeias.map((c) => [c, pesoDaCadeia(c)]));
+    cadeias.sort((x, y) => peso.get(x)! - peso.get(y)!); // estável: empate fica na ordem escolhida
+  }
+  return cadeias.flatMap((c) => c.map((j) => seqs[j]));
 }
 
 /**

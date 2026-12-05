@@ -40,6 +40,10 @@ export type FaturaLida = {
   pagamentos: { data: string; descricao: string; valor_centavos: number }[];
   erros: { linha: number; motivo: string }[];
   avisos: string[];
+  // quando o leitor não consegue conferir o total sozinho (ex.: centavos do
+  // total ilegíveis no print): o texto do que a pessoa precisa conferir no
+  // app; a tela só segue depois de ela marcar que conferiu
+  conferencia_manual?: string;
 };
 
 export const MESES: Record<string, number> = { JAN: 1, FEV: 2, MAR: 3, ABR: 4, MAI: 5, JUN: 6, JUL: 7, AGO: 8, SET: 9, OUT: 10, NOV: 11, DEZ: 12 };
