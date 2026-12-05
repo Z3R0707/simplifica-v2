@@ -162,3 +162,71 @@ test("Nubank: fora do padrão é erro (vírgula decimal, identificador inválido
   assert.deepEqual(r.erros.map((e) => e.linha), [2, 3, 5, 6]);
   assert.match(r.erros[2].motivo, /repetido/);
 });
+
+// ---------------------------------------------------------------- Itaú extrato, layout novo (dez/2026)
+// tipo e descrição em colunas; saldo do dia numa linha só com a data e SEM sinal; lançamentos futuros
+// no topo (ficam de fora); fim de semana sem saldo próprio; "Posição consolidada" no fim
+const novoValor = (t: string) => cel(t, 467 - t.length * 5, t.length * 5);
+const novoSaldo = (t: string) => cel(t, 552 - t.length * 5, t.length * 5);
+const nlanc = (y: number, d: string, tipo: string, desc: string, v: string) => linha(y, cel(d, 40, 50), cel(tipo, 100), cel(desc, 256), novoValor(v));
+const nsaldo = (y: number, d: string, v: string) => linha(y, cel(d, 40, 50), novoSaldo(v));
+function itauNovo(corpo: LinhaPdf[], saldoEmConta = "R$ -100,00"): LinhaPdf[] {
+  const cab = (y: number) => linha(y, cel("Data", 40, 24), cel("Lançamentos", 100, 69), cel("Descrição", 256, 50), cel("Valor (R$)", 416, 50), cel("Saldo (R$)", 500, 52));
+  return [
+    linha(795, cel("FULANO DE TAL", 418)),
+    linha(780, cel("agência: 0001", 429), cel("conta: 01234-5", 491)),
+    linha(721, cel("Saldo em conta", 40)),
+    linha(703, cel(saldoEmConta, 40)),
+    linha(537, cel("Extrato conta corrente", 40)),
+    linha(513, cel("Período de visualização: 01/11/2026 até 05/12/2026", 40), cel("Emitido em: 05/12/2026 14:46:11", 413)),
+    linha(453, cel("Lançamentos futuros", 40)),
+    linha(423, cel("Saídas futuras", 40)),
+    cab(390),
+    nlanc(363, "07/12/2026", "DÉBITO AUTOMÁTICO", "CONTA FUTURA", "-50,00"),
+    linha(222, cel("Lançamentos", 40)),
+    cab(188),
+    ...corpo,
+    linha(123, cel("Posição consolidada", 40)),
+    linha(89, cel("Descrição", 40), cel("Valor", 525)),
+    linha(61, cel("saldo disponível sem investimentos automáticos", 40), cel("R$ -100,00", 501)),
+  ];
+}
+// segunda 30/11: saldo -100,00 (impresso "100,00"); sáb 28/11 sem saldo; sexta 27/11: saldo 200,00
+const CORPO_NOVO = [
+  nsaldo(170, "30/11/2026", "100,00"),
+  nlanc(165, "30/11/2026", "PIX ENVIADO", "FULANO", "-150,00"),
+  nlanc(160, "30/11/2026", "PAGAMENTO DE PIX QR", "LOJA", "-60,00"),
+  linha(158, cel("CODE", 100), cel("EXEMPLO", 256)),
+  nlanc(155, "28/11/2026", "COMPRA DÉBITO", "PADARIA", "-90,00"),
+  nsaldo(150, "27/11/2026", "200,00"),
+  nlanc(145, "27/11/2026", "PIX RECEBIDO", "EMPRESA", "200,00"),
+  nsaldo(140, "26/11/2026", "0,00"),
+];
+
+test("Itaú layout novo: reconhece, deixa os futuros de fora e acerta o sinal do saldo", () => {
+  assert.equal(reconheceItauExtrato(itauNovo(CORPO_NOVO)), true);
+  const r = lerItauExtratoPdf(itauNovo(CORPO_NOVO));
+  assert.deepEqual(r.erros, []);
+  assert.equal(r.conta, "01234-5");
+  assert.deepEqual(r.itens.map((i) => [i.data, i.descricao, i.valor_centavos]), [
+    ["2026-11-30", "PIX ENVIADO FULANO", -15000],
+    ["2026-11-30", "PAGAMENTO DE PIX QR CODE LOJA EXEMPLO", -6000],
+    ["2026-11-28", "COMPRA DÉBITO PADARIA", -9000],
+    ["2026-11-27", "PIX RECEBIDO EMPRESA", 20000],
+  ]);
+  assert.deepEqual([r.saldo_centavos, r.saldo_data], [-10000, "2026-11-30"], "saldo negativo, impresso sem o sinal");
+  assert.ok(r.avisos.some((a) => /fim de semana ou feriado.*28\/11\/2026/.test(a)));
+  assert.ok(r.avisos.some((a) => /Conferido dia a dia/.test(a)));
+});
+
+test("Itaú layout novo: sem o 'Saldo em conta', o sinal sai da conferência", () => {
+  const r = lerItauExtratoPdf(itauNovo(CORPO_NOVO, "—"));
+  assert.deepEqual(r.erros, []);
+  assert.equal(r.saldo_centavos, -10000);
+});
+
+test("Itaú layout novo: lançamento faltando bloqueia a leitura", () => {
+  const sem = CORPO_NOVO.filter((l) => !l.texto.includes("PADARIA"));
+  const r = lerItauExtratoPdf(itauNovo(sem));
+  assert.ok(r.erros.some((e) => /conferência do dia 30\/11\/2026 não fecha/.test(e.motivo)));
+});
