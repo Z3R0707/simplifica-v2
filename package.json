@@ -12,9 +12,11 @@
     "test": "node --experimental-strip-types --no-warnings --test tests/unidade/*.test.ts"
   },
   "dependencies": {
+    "@tesseract.js-data/por": "1.0.0",
     "esbuild": "0.28.2",
     "pdfjs-dist": "6.2.108",
     "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "react-dom": "19.2.8",
+    "tesseract.js": "7.0.0"
   }
 }

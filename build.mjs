@@ -33,6 +33,28 @@ mkdirSync(`dist${basePdfjs}`, { recursive: true });
 // copiados como .js: todo servidor entrega .js como JavaScript (exigido para módulos)
 for (const f of ["pdf.min", "pdf.worker.min"]) copyFileSync(`${raizPdfjs}/legacy/build/${f}.mjs`, `dist${basePdfjs}${f}.js`);
 
+// Tesseract (reconhecimento de texto de prints da fatura, no navegador):
+// também servido pelo próprio site, para nada ir a CDN. Só o modo LSTM é
+// usado; o navegador baixa UM dos três núcleos (conforme o suporte a SIMD).
+const acharPacote = (nome) => raizesPdfjs.map((r) => `${r}/${nome}`).find((r) => existsSync(`${r}/package.json`));
+const raizTess = acharPacote("tesseract.js");
+const raizCore = acharPacote("tesseract.js-core");
+const raizPor = acharPacote("@tesseract.js-data/por");
+if (!raizTess || !raizCore || !raizPor) {
+  console.error("Build interrompido: pacotes do tesseract.js não encontrados (rode npm install).");
+  process.exit(1);
+}
+const versaoTess = JSON.parse(readFileSync(`${raizTess}/package.json`, "utf8")).version;
+const baseOcr = `/assets/ocr-${versaoTess}/`;
+mkdirSync(`dist${baseOcr}nucleo`, { recursive: true });
+mkdirSync(`dist${baseOcr}idioma`, { recursive: true });
+copyFileSync(`${raizTess}/dist/tesseract.esm.min.js`, `dist${baseOcr}tesseract.esm.min.js`);
+copyFileSync(`${raizTess}/dist/worker.min.js`, `dist${baseOcr}worker.min.js`);
+for (const f of ["tesseract-core-lstm", "tesseract-core-simd-lstm", "tesseract-core-relaxedsimd-lstm"]) {
+  copyFileSync(`${raizCore}/${f}.wasm.js`, `dist${baseOcr}nucleo/${f}.wasm.js`);
+}
+copyFileSync(`${raizPor}/4.0.0_best_int/por.traineddata.gz`, `dist${baseOcr}idioma/por.traineddata.gz`);
+
 const resultado = await build({
   entryPoints: ["src/main.tsx"],
   bundle: true,
@@ -50,6 +72,7 @@ const resultado = await build({
     __SUPABASE_URL__: JSON.stringify(url),
     __SUPABASE_ANON_KEY__: JSON.stringify(anon),
     __PDFJS_BASE__: JSON.stringify(basePdfjs),
+    __OCR_BASE__: JSON.stringify(baseOcr),
     "process.env.NODE_ENV": '"production"',
   },
   nodePaths: process.env.NODE_PATH ? process.env.NODE_PATH.split(":") : [],
