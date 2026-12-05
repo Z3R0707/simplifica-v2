@@ -1,16 +1,18 @@
-// Importação da FATURA de um cartão (PDF): leitura no navegador com
+// Importação da FATURA de um cartão (PDF, CSV ou prints do app): leitura no navegador com
 // conferência do total, prévia no banco (o que já está lançado, o que é
 // novo, antecipações e ajustes de centavos), confirmação e histórico.
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { guardarArquivo, listar, rpc, sessaoAtual } from "../lib/api";
-import { PDFJS_BASE } from "../config";
-import { formatarData } from "../lib/datas";
+import { OCR_BASE, PDFJS_BASE } from "../config";
+import { formatarData, hoje } from "../lib/datas";
 import { formatarCentavos } from "../lib/dinheiro";
 import { decodificar, sha256 } from "../lib/importadores/comum";
 import { lerNubankFaturaCsv, reconheceNubankFaturaCsv, vencimentoDoNome } from "../lib/importadores/nubank-fatura-csv";
 import type { FaturaLida } from "../lib/importadores/fatura-comum";
 import { LEITORES_FATURA } from "../lib/importadores/faturas";
 import { reconheceItauExtrato } from "../lib/importadores/itau-extrato-pdf";
+import { lerItauFaturaPrint, reconheceItauPrint } from "../lib/importadores/itau-fatura-print";
+import { lerPrintsNoNavegador } from "../lib/importadores/ocr";
 import { lerLinhasPdfNoNavegador } from "../lib/importadores/pdf";
 import type { Cartao, LinhaCartao } from "../lib/tipos";
 import { Alerta, Campo, Carregando, Confirmar, TituloPagina, Valor, mensagemDeErro, useCadastros, useCarregar, useEnvio } from "../ui";
@@ -43,11 +45,20 @@ const TRAVADAS: Sugestao[] = ["ja_importado", "ja_lancado"];
 const LEITORES: Record<string, string> = {
   ...Object.fromEntries(LEITORES_FATURA.map((l) => [l.id, `Fatura do cartão ${l.banco} (PDF) — leitor conferido com arquivo real.`])),
   "nubank-fatura-csv": "Fatura do cartão Nubank (CSV) — leitor conferido com arquivo real.",
+  "itau-fatura-print": "Fatura do cartão Itaú lida de prints da tela do app — confira a prévia com o app.",
 };
 const mesAno = (iso: string) => `${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 
-// texto: conteúdo do CSV (para reler quando o vencimento muda); null no PDF
-type Arquivo = { nome: string; bytes: Uint8Array; tipo: "pdf" | "csv"; texto: string | null };
+// texto: conteúdo do CSV (para reler quando o vencimento muda); null no PDF.
+// Prints: cada imagem é guardada como original, e `bytes` é o MANIFESTO (lista
+// das imagens pelo hash): o hash dele identifica o conjunto de prints.
+type Print = { nome: string; bytes: Uint8Array; mime: "image/png" | "image/jpeg"; hash: string; url: string };
+type Arquivo = { nome: string; bytes: Uint8Array; tipo: "pdf" | "csv" | "print"; texto: string | null; prints?: Print[] };
+
+const MAX_PRINTS = 30;
+const TAMANHO_MAXIMO = 10 * 1024 * 1024;
+const mimeDaImagem = (f: File): Print["mime"] | null =>
+  f.type === "image/png" || /\.png$/i.test(f.name) ? "image/png" : f.type === "image/jpeg" || /\.jpe?g$/i.test(f.name) ? "image/jpeg" : null;
 
 export function TelaImportarFatura({ cartaoId }: { cartaoId: string }) {
   const { instituicoes } = useCadastros();
@@ -58,7 +69,7 @@ export function TelaImportarFatura({ cartaoId }: { cartaoId: string }) {
   }, [cartaoId]);
   const [arquivo, setArquivo] = useState<Arquivo | null>(null);
   const [lida, setLida] = useState<FaturaLida | null>(null);
-  const [lendo, setLendo] = useState(false);
+  const [lendo, setLendo] = useState<string | null>(null);
   const [erroArquivo, setErroArquivo] = useState<string | null>(null);
   const [previa, setPrevia] = useState<{ imp: ImportacaoFatura; itens: ItemFatura[] } | null>(null);
   const [resultado, setResultado] = useState<ImportacaoFatura | null>(null);
@@ -86,13 +97,20 @@ export function TelaImportarFatura({ cartaoId }: { cartaoId: string }) {
     return a;
   }, [lida, cartao, instituicoes, arquivo, historico.dados]);
 
+  // miniaturas dos prints: as URLs são liberadas quando os prints saem da tela
+  useEffect(() => () => arquivo?.prints?.forEach((p) => URL.revokeObjectURL(p.url)), [arquivo]);
+
   // CSV: o vencimento é informado na tela; ao mudar, a leitura é refeita
   const relerCsv = (texto: string, vencimento: string | null) => setLida(lerNubankFaturaCsv(texto, vencimento));
 
-  async function escolher(f: File | undefined) {
+  async function escolher(lista: FileList | null) {
     setErroArquivo(null); setLida(null); setArquivo(null);
-    if (!f) return;
-    if (f.size > 10 * 1024 * 1024) return setErroArquivo("Arquivo grande demais (máximo 10 MB).");
+    const arquivos = [...(lista ?? [])];
+    if (arquivos.length === 0) return;
+    if (arquivos.some((f) => mimeDaImagem(f))) return escolherPrints(arquivos);
+    if (arquivos.length > 1) return setErroArquivo("Escolha um arquivo só (PDF ou CSV). Vários arquivos de uma vez, só prints da tela.");
+    const f = arquivos[0];
+    if (f.size > TAMANHO_MAXIMO) return setErroArquivo("Arquivo grande demais (máximo 10 MB).");
     const bytes = new Uint8Array(await f.arrayBuffer());
     if (f.name.toLowerCase().endsWith(".csv")) {
       const texto = decodificar(bytes);
@@ -106,7 +124,7 @@ export function TelaImportarFatura({ cartaoId }: { cartaoId: string }) {
     if (!(f.name.toLowerCase().endsWith(".pdf") || new TextDecoder("latin1").decode(bytes.slice(0, 5)) === "%PDF-")) {
       return setErroArquivo("Escolha a fatura em PDF ou o CSV do Nubank, baixados do app ou do site do banco.");
     }
-    setLendo(true);
+    setLendo("Lendo o PDF…");
     try {
       const linhas = await lerLinhasPdfNoNavegador(bytes, PDFJS_BASE);
       if (linhas.length === 0) return setErroArquivo("Este PDF não tem texto (parece uma imagem ou digitalização). Baixe a fatura pelo app do banco.");
@@ -128,7 +146,42 @@ export function TelaImportarFatura({ cartaoId }: { cartaoId: string }) {
       const msg = String((e as Error)?.name ?? "") + String((e as Error)?.message ?? "");
       setErroArquivo(/password/i.test(msg) ? "Este PDF tem senha. Baixe a fatura sem senha pelo app ou site do banco." : "Não consegui abrir este PDF. Confira se o arquivo está inteiro.");
     } finally {
-      setLendo(false);
+      setLendo(null);
+    }
+  }
+
+  // prints da tela do app do banco: texto lido com OCR aqui no navegador (nada sai do aparelho)
+  async function escolherPrints(arquivos: File[]) {
+    if (arquivos.some((f) => !mimeDaImagem(f))) return setErroArquivo("Escolha só os prints (imagens PNG ou JPEG), sem misturar com PDF ou CSV.");
+    if (arquivos.length > MAX_PRINTS) return setErroArquivo(`São no máximo ${MAX_PRINTS} prints de uma vez.`);
+    if (arquivos.reduce((s, f) => s + f.size, 0) > TAMANHO_MAXIMO) return setErroArquivo("Os prints passam de 10 MB juntos. Escolha menos prints ou diminua a qualidade das imagens.");
+    if (!cartao) return;
+    const prints: Print[] = [];
+    for (const f of arquivos) {
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      prints.push({ nome: f.name, bytes, mime: mimeDaImagem(f)!, hash: await sha256(bytes), url: URL.createObjectURL(new Blob([bytes], { type: mimeDaImagem(f)! })) });
+    }
+    const soltar = () => prints.forEach((p) => URL.revokeObjectURL(p.url));
+    setLendo("Preparando a leitura dos prints (na primeira vez baixa o leitor, cerca de 5 MB)…");
+    try {
+      const lidos = await lerPrintsNoNavegador(prints.map((p) => new Blob([p.bytes], { type: p.mime })), OCR_BASE,
+        (feitos, total) => setLendo(`Lendo o print ${feitos + 1} de ${total}…`));
+      if (!reconheceItauPrint(lidos)) {
+        soltar();
+        return setErroArquivo("Não reconheci estes prints como a fatura do cartão. Por enquanto são lidos os prints da fatura do app Itaú (a lista de lançamentos, com a faixa de meses no alto).");
+      }
+      const lida = lerItauFaturaPrint(lidos, { diaVencimento: cartao.dia_vencimento ?? null, hoje: hoje() });
+      // o conjunto de prints é o mesmo em qualquer ordem: o manifesto lista as imagens pelo hash, em ordem
+      const ordenados = [...prints].sort((a, b) => a.hash.localeCompare(b.hash));
+      const manifesto = { formato: "prints-fatura", leitor: lida.leitor, prints: ordenados.map((p) => ({ hash: p.hash, tipo: p.mime, tamanho: p.bytes.length })) };
+      const nome = prints.length === 1 ? prints[0].nome : `${prints.length} prints da fatura`;
+      setLida(lida);
+      setArquivo({ nome, bytes: new TextEncoder().encode(JSON.stringify(manifesto)), tipo: "print", texto: null, prints });
+    } catch {
+      soltar();
+      setErroArquivo("Não consegui ler os prints. Confira a conexão (na primeira vez o leitor é baixado) e se as imagens abrem normalmente.");
+    } finally {
+      setLendo(null);
     }
   }
 
@@ -144,14 +197,20 @@ export function TelaImportarFatura({ cartaoId }: { cartaoId: string }) {
       <TituloPagina titulo="Importar fatura" />
       {!previa && !resultado && (
         <section className="secao estreita importar-passo">
-          <Campo rotulo="Fatura do cartão (PDF, ou CSV do Nubank)">
-            {(id) => <input id={id} type="file" accept=".pdf,application/pdf,.csv,text/csv" onChange={(e) => void escolher(e.target.files?.[0])} />}
+          <Campo rotulo="Fatura do cartão (PDF, CSV do Nubank ou prints do app Itaú)">
+            {(id) => <input id={id} type="file" multiple disabled={lendo !== null} accept=".pdf,application/pdf,.csv,text/csv,.png,image/png,.jpg,.jpeg,image/jpeg"
+              onChange={(e) => { void escolher(e.target.files); e.target.value = ""; }} />}
           </Campo>
           <p className="campo-ajuda">
             Cada lançamento da fatura é comparado com o que já está no cartão: parcelas já lançadas não se repetem, e os centavos de
             arredondamento ficam como o banco cobrou. Pagamentos da fatura não viram compras. Nada muda antes de você confirmar a prévia.
           </p>
-          {lendo && <p className="texto-suave">Lendo o PDF…</p>}
+          <p className="campo-ajuda">
+            Fatura aberta do Itaú: tire prints da lista de lançamentos no app, do primeiro ao último, com um pedaço repetido entre um
+            print e o seguinte, e escolha todos de uma vez. A leitura é feita aqui no navegador, e a soma tem que bater com o total do
+            mês mostrado no app.
+          </p>
+          {lendo && <p className="texto-suave" role="status">{lendo}</p>}
           {erroArquivo && <Alerta>{erroArquivo}</Alerta>}
         </section>
       )}
@@ -209,6 +268,13 @@ function ResumoFatura({ lida, arquivo, cartaoId, avisos, aoCriar, aoMudarVencime
     <section className="secao estreita importar-passo">
       <h2>{arquivo.nome}</h2>
       <p className="texto-suave">{LEITORES[lida.leitor] ?? lida.leitor}</p>
+      {arquivo.prints && (
+        <div className="miniaturas-prints">
+          {arquivo.prints.map((p, i) => (
+            <a key={p.hash + i} href={p.url} target="_blank" rel="noreferrer" title={p.nome}><img src={p.url} alt={`Print ${i + 1}: ${p.nome}`} /></a>
+          ))}
+        </div>
+      )}
       {aoMudarVencimento && (
         <Campo rotulo="Vencimento da fatura" ajuda="O CSV não traz o vencimento: veio do nome do arquivo. Ajuste se for outro (vale o mês).">
           {(id) => <input id={id} type="date" value={lida.vencimento} onChange={(e) => aoMudarVencimento(e.target.value)} />}
@@ -230,7 +296,9 @@ function ResumoFatura({ lida, arquivo, cartaoId, avisos, aoCriar, aoMudarVencime
       {avisos.map((a) => <Alerta key={a} tipo="aviso">{a}</Alerta>)}
       {lida.erros.length > 0 && (
         <Alerta>
-          {csv ? "A leitura do CSV encontrou problemas e, por segurança, nada será importado deste arquivo:" : "A leitura não fechou com a fatura do banco e, por segurança, nada será importado deste arquivo:"}
+          {csv ? "A leitura do CSV encontrou problemas e, por segurança, nada será importado deste arquivo:"
+            : arquivo.tipo === "print" ? "A leitura dos prints não fechou com a fatura mostrada no app e, por segurança, nada será importado:"
+              : "A leitura não fechou com a fatura do banco e, por segurança, nada será importado deste arquivo:"}
           <ul className="lista-erros">{lida.erros.slice(0, 8).map((e) => <li key={`${e.linha}-${e.motivo}`}>{e.linha ? `lançamento ${e.linha}: ` : ""}{e.motivo}</li>)}</ul>
         </Alerta>
       )}
@@ -252,11 +320,22 @@ function ResumoFatura({ lida, arquivo, cartaoId, avisos, aoCriar, aoMudarVencime
           const uid = sessaoAtual()?.usuario.id;
           if (!uid) throw new Error("sessão");
           const hash = await sha256(arquivo.bytes);
-          const caminho = `${uid}/importacoes/${hash}.${arquivo.tipo}`;
-          await guardarArquivo(caminho, new Blob([arquivo.bytes]), csv ? "text/csv" : "application/pdf");
+          let caminho: string, tamanho = arquivo.bytes.length;
+          if (arquivo.prints) {
+            // cada print guardado pelo próprio hash; o manifesto (texto) é o "arquivo" da importação
+            for (const p of arquivo.prints) {
+              await guardarArquivo(`${uid}/importacoes/prints/${p.hash}.${p.mime === "image/png" ? "png" : "jpg"}`, new Blob([p.bytes], { type: p.mime }), p.mime);
+              tamanho += p.bytes.length;
+            }
+            caminho = `${uid}/importacoes/${hash}.json`;
+            await guardarArquivo(caminho, new Blob([arquivo.bytes], { type: "text/plain" }), "text/plain");
+          } else {
+            caminho = `${uid}/importacoes/${hash}.${arquivo.tipo}`;
+            await guardarArquivo(caminho, new Blob([arquivo.bytes]), csv ? "text/csv" : "application/pdf");
+          }
           const imp = await rpc<ImportacaoFatura>("importacao_fatura_criar", {
             p_cartao_id: cartaoId, p_leitor: lida.leitor, p_arquivo_nome: arquivo.nome, p_arquivo_hash: hash, p_arquivo_caminho: caminho,
-            p_arquivo_tamanho: arquivo.bytes.length, p_finais: lida.finais.join(",") || null, p_vencimento: lida.vencimento, p_fechamento: lida.fechamento,
+            p_arquivo_tamanho: Math.min(tamanho, TAMANHO_MAXIMO), p_finais: lida.finais.join(",") || null, p_vencimento: lida.vencimento, p_fechamento: lida.fechamento,
             p_total_lancamentos_centavos: lida.total_lancamentos_centavos, p_total_a_pagar_centavos: lida.total_a_pagar_centavos,
             p_itens: lida.itens, p_pagamentos: lida.pagamentos, p_chave_idempotencia: `${chave}-${hash.slice(0, 16)}`,
           });
@@ -373,7 +452,7 @@ function PreviaFatura({ previa, aoConfirmar, aoDescartar }: {
       </div>
       {descartando && (
         <Confirmar titulo="Descartar prévia" rotuloAcao="Descartar" perigo
-          texto={<p>Nada desta prévia entra no cartão. O PDF continua guardado e pode ser importado de novo depois.</p>}
+          texto={<p>Nada desta prévia entra no cartão. O arquivo continua guardado e pode ser importado de novo depois.</p>}
           aoFechar={() => setDescartando(false)}
           aoConfirmar={async () => { await rpc("importacao_fatura_desfazer", { p_id: previa.imp.id, p_versao_esperada: previa.imp.versao, p_motivo: "Prévia descartada", p_chave_idempotencia: null }); aoDescartar(); }} />
       )}

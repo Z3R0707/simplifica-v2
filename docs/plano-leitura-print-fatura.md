@@ -141,6 +141,51 @@ Conclusões:
 - Testes em `tests/unidade/ocr.test.ts`, só do agrupamento em linhas, com caixas de palavras
   fixas.
 
+### Fases 2 e 3 — andamento (05/12/2026): feito para o Itaú, não commitado
+
+- `src/lib/importadores/print-comum.ts` reúne o que serve para todos os bancos:
+  - `juntarSequencias` (a maior sobreposição entre prints; sem sobreposição, emenda);
+  - `valorDoPrint` (aceita "R5"/"RS" no lugar de "R$");
+  - `diaDeMes`;
+  - `parcelaDoPrint` (aceita "O" no lugar de "0");
+  - `anoDoMes`.
+- `src/lib/importadores/itau-fatura-print.ts` (`reconheceItauPrint`, `lerItauFaturaPrint`).
+  - A junção trabalha com **eventos** (datas e lançamentos completos), não com linhas de texto.
+  - O lançamento cortado no topo ou no rodapé de cada print é descartado.
+  - A fatura é a do mês da faixa do topo cujo total é **igual** à soma lida. Assim não é preciso
+    saber qual mês está selecionado no app.
+  - O vencimento vem do cadastro do cartão.
+- **Prints reais** (5 prints de uma fatura aberta, lidos no navegador):
+  - 16 lançamentos, com a soma igual ao total do mês;
+  - datas e parcelas certas, IOF como encargo, pagamento da fatura anterior separado;
+  - final do cartão lido.
+- **Casos de erro testados:**
+  - os 3 prints antigos, com buracos, foram recusados com a soma e os totais de cada mês na
+    mensagem;
+  - prints repetidos dão o mesmo resultado;
+  - prints escolhidos fora de ordem: `ordenarSequencias` põe na ordem da lista pela sobreposição
+    (antes, fora de ordem, a soma passava do total e a leitura era recusada).
+- Testes em `tests/unidade/itau-fatura-print.test.ts`, com dados sintéticos no layout real.
+- As descrições de linhas com parcela saem com sobras do OCR; os valores não são afetados.
+
+### Fases 4 e 5 — andamento (05/12/2026): tela ligada, não commitado
+
+- Tela "Importar fatura": o campo aceita vários prints (PNG/JPEG) de uma vez, até 30 e 10 MB
+  juntos. Mostra "Lendo o print N de M…", as miniaturas dos prints ao lado do resumo e as
+  mensagens de erro (prints não reconhecidos, soma que não bate, sem dia de vencimento).
+- Guardados no Storage: cada print em `{uid}/importacoes/prints/{hash}.jpg|png` e um
+  **manifesto** (texto, lista dos prints pelo hash, em ordem de hash) em
+  `{uid}/importacoes/{hash}.json`. O hash do manifesto identifica o conjunto: o mesmo conjunto,
+  em qualquer ordem, não é importado duas vezes.
+- CSP: `img-src` ganhou `blob:` (miniaturas).
+- Migração `0019_prints_da_fatura.sql`: o bucket aceita `image/png` e `image/jpeg`; o Itaú ganha o
+  formato `print-fatura`; etapa `6.2a-prints-da-fatura`. Validação:
+  `validacao/18_validar_prints_da_fatura_no_supabase.sql`.
+- Testado no navegador (site montado contra um Supabase simulado, com a CSP do site), com os 5
+  prints reais escolhidos fora de ordem: todos os lançamentos lidos e a soma igual ao total do mês, 5 imagens
+  e o manifesto enviados, prévia com todos os lançamentos. Sem erros no console.
+- Falta: rodar a 0019 e a validação 18 no Supabase real e importar uma fatura de verdade.
+
 ### Fase 2 — juntar prints sobrepostos
 
 Fatura aberta no celular pede vários prints rolando a tela, e o fim de um repete o começo do

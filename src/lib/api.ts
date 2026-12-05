@@ -296,9 +296,9 @@ export function novaChave(prefixo: string): string {
  */
 // Os mesmos limites do bucket "documentos" (migração 0016).
 const TAMANHO_MAXIMO_ARQUIVO = 10 * 1024 * 1024;
-const TIPOS_ACEITOS = ["application/pdf", "application/x-ofx", "text/csv", "text/plain"];
+const TIPOS_ACEITOS = ["application/pdf", "application/x-ofx", "text/csv", "text/plain", "image/png", "image/jpeg"];
 const MSG_GRANDE = "Arquivo grande demais (máximo 10 MB).";
-const MSG_TIPO = "Tipo de arquivo não aceito: envie PDF, OFX ou CSV.";
+const MSG_TIPO = "Tipo de arquivo não aceito: envie PDF, OFX, CSV ou print (PNG/JPEG).";
 
 export async function guardarArquivo(caminho: string, dados: Blob, tipo: string): Promise<void> {
   if (dados.size > TAMANHO_MAXIMO_ARQUIVO) throw new ErroApi(413, "storage", MSG_GRANDE);

@@ -368,3 +368,5 @@ input[type="file"] { padding: 7px; }
   .lista-conciliacao > li { flex-direction: column; align-items: stretch; }
   .acoes-pendente { justify-content: flex-start; }
 }
+.miniaturas-prints { display: flex; gap: 8px; overflow-x: auto; margin: 8px 0 12px; padding-bottom: 4px; }
+.miniaturas-prints img { height: 160px; width: auto; border: 1px solid var(--linha); border-radius: var(--raio); display: block; }
